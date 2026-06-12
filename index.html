@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบจัดการพิกัดที่ดิน - คุณสมพร ชุมมะ (Fix TopoMap)</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=keep" />
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+            position: relative;
+        }
+        
+        /* ฝั่งซ้าย: แผงควบคุมและตารางข้อมูล */
+        .sidebar {
+            width: 45%;
+            height: 100%;
+            background: #f8f9fa;
+            box-shadow: 2px 0 10px rgba(0,0,0,0.1);
+            padding: 20px;
+            box-sizing: border-box;
+            overflow-y: auto;
+            z-index: 1001;
+            transition: all 0.3s ease;
+            position: relative;
+        }
+
+        .sidebar.collapsed {
+            width: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+
+        /* ปุ่มย่อ/ยุบ แถบข้อมูล (กึ่งกลางแนวตั้ง) */
+        .toggle-btn {
+            position: absolute;
+            left: 45%;
+            top: 50%;
+            transform: translateY(-50%);
+            z-index: 1002;
+            background: #34495e;
+            color: white;
+            border: none;
+            padding: 20px 8px;
+            cursor: pointer;
+            border-radius: 0 8px 8px 0;
+            box-shadow: 3px 0 6px rgba(0,0,0,0.15);
+            transition: all 0.3s ease;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .toggle-btn:hover {
+            background: #2c3e50;
+        }
+
+        .sidebar.collapsed + .toggle-btn {
+            left: 0;
+        }
+
+        /* ฝั่งขวา: พื้นที่แผนที่ */
+        #map {
+            flex-grow: 1;
+            height: 100%;
+            transition: all 0.3s ease;
+        }
+
+        h2, h3 { color: #2c3e50; margin-top: 0; margin-bottom: 5px; }
+        p { color: #7f8c8d; font-size: 13px; margin-top: 5px; }
+        
+        /* กล่องข้อมูลภาพรวม */
+        .meta-info { 
+            font-size: 13px; 
+            color: #34495e; 
+            background: #eef2f5; 
+            padding: 14px; 
+            border-radius: 6px; 
+            margin-bottom: 15px; 
+            border-left: 5px solid #2ecc71; 
+        }
+
+        /* ส่วนตกแต่งกรอบรูปภาพต้นฉบับ Thumbnail */
+        .gallery-container {
+            margin-top: 12px;
+            display: flex;
+            gap: 12px;
+        }
+
+        .img-thumb {
+            width: 110px;
+            height: 80px;
+            object-fit: cover;
+            border-radius: 6px;
+            border: 2px solid #fff;
+            box-shadow: 0 3px 8px rgba(0,0,0,0.15);
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .img-thumb:hover {
+            transform: scale(1.05);
+            box-shadow: 0 5px 12px rgba(0,0,0,0.25);
+        }
+
+        /* โครงสร้างพื้นที่สีดำตอนกดขยายรูปเต็มจอ (Modal Overlay) */
+        .image-modal {
+            display: none;
+            position: fixed;
+            z-index: 9999;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.85);
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal-content {
+            max-width: 90%;
+            max-height: 85%;
+            border-radius: 6px;
+            box-shadow: 0 5px 25px rgba(0,0,0,0.5);
+            animation: zoomIn 0.25s ease-out;
+        }
+
+        .close-modal {
+            position: absolute;
+            top: 20px;
+            right: 35px;
+            color: #f1f1f1;
+            font-size: 40px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .close-modal:hover { color: #e74c3c; }
+
+        @keyframes zoomIn {
+            from { transform: scale(0.9); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+
+        /* ตกแต่งตารางข้อมูล */
+        .coord-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 25px;
+            background: white;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+            font-size: 12px;
+        }
+        .coord-table th {
+            background-color: #34495e;
+            color: white;
+            text-align: left;
+            padding: 8px;
+        }
+        .coord-table td {
+            padding: 8px;
+            border-bottom: 1px solid #eeeeee;
+        }
+        .bg-p1 { border-left: 4px solid #00BFFF; }
+        .bg-p2 { border-left: 4px solid #FF4500; }
+
+        /* ตกแต่ง Icon Keep */
+        .custom-icon {
+            background: rgba(255, 255, 255, 0.95);
+            border: 2px solid #333;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 3px 6px rgba(0,0,0,0.3);
+        }
+        .icon-p1 { border-color: #00BFFF; color: #00BFFF; }
+        .icon-p2 { border-color: #FF4500; color: #FF4500; }
+        
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 1, 'wght' 600, 'GRAD' 0, 'opsz' 24;
+            font-size: 18px !important;
+        }
+
+        .popup-content h4 { margin: 0 0 5px 0; color: #2c3e50; border-bottom: 2px solid #ddd; padding-bottom: 5px; }
+        .popup-content p { margin: 4px 0; color: #333; font-size: 13px; }
+    </style>
+</head>
+<body>
+
+    <div class="sidebar" id="sidebar">
+        <h2>📊 ระบบข้อมูลพิกัดและแนวเขตรังวัด</h2>
+        <p><b>โครงการ:</b> รวย ทวี ทร พ.</p>
+        
+        <div class="meta-info">
+            <b>เจ้าของที่ดิน:</b> นายสมพร ชุมมะ <br>
+            <b>ตำแหน่งแปลงที่ดิน:</b> หมู่ที่ 3 บ้านเถลิง ต.ร่อนพิบูลย์ อ.ร่อนพิบูลย์ จ.นครศรีธรรมราช
+            
+            <div style="margin-top: 10px; font-weight: bold; font-size: 12px; color: #555;">📄 คลิกขยายรูปเอกสารต้นฉบับ:</div>
+            <div class="gallery-container">
+                <img src="https://i.ibb.co/nqy09S70/7fbda980-2848-4869-9991-c026b81b8881.jpg" class="img-thumb" onclick="openPhoto(this.src)" title="คลิกดูเอกสารที่ 1 เต็มหน้าจอ">
+                <img src="https://i.ibb.co/bR12mKbS/acd464e3-23ba-4c52-97b1-549eb6558898.jpg" class="img-thumb" onclick="openPhoto(this.src)" title="คลิกดูเอกสารที่ 2 เต็มหน้าจอ">
+            </div>
+        </div>
+        
+        <hr style="border: 0; border-top: 1px solid #ddd; margin: 15px 0;">
+
+        <h3>🟩 แปลงที่ 1 (เนื้อที่ 5-1-80 ไร่)</h3>
+        <p style="margin-bottom: 5px;">เลขที่ระวาง: 739367 | พิกัดกึ่งกลาง UTM: E 590270.086, N 908413.628</p>
+        <table class="coord-table">
+            <thead>
+                <tr>
+                    <th>หมุด</th>
+                    <th>UTM (E, N)</th>
+                    <th>Lat, Long</th>
+                    <th>ระยะ (ม.)</th>
+                    <th>มุม (องศา)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr class="bg-p1"><td><b>1</b></td><td>590315.997, 908453.000</td><td>8.2167468, 99.8213204</td><td>91.79</td><td>267.96°</td></tr>
+                <tr class="bg-p1"><td><b>2</b></td><td>590224.264, 908449.736</td><td>8.2167185, 99.8204880</td><td>37.61</td><td>219.99°</td></tr>
+                <tr class="bg-p1"><td><b>3</b></td><td>590200.096, 908420.922</td><td>8.2164580, 99.8202688</td><td>53.11</td><td>154.87°</td></tr>
+                <tr class="bg-p1"><td><b>4</b></td><td>590222.649, 908372.833</td><td>8.2160232, 99.8204735</td><td>123.05</td><td>83.84°</td></tr>
+                <tr class="bg-p1"><td><b>5</b></td><td>590344.997, 908386.000</td><td>8.2161408, 99.8215837</td><td>73.01</td><td>356.60°</td></tr>
+            </tbody>
+        </table>
+
+        <h3>🟧 แปลงที่ 2 (เนื้อที่ 7-3-60 ไร่)</h3>
+        <p style="margin-bottom: 5px;">เลขที่ระวาง: 739365 | พิกัดกึ่งกลาง UTM: E 590404.475, N 908449.430</p>
+        <table class="coord-table">
+            <thead>
+                <tr>
+                    <th>หมุด</th>
+                    <th>UTM (E, N)</th>
+                    <th>Lat, Long</th>
+                    <th>ระยะ (ม.)</th>
+                    <th>มุม (องศา)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr class="bg-p2"><td><b>1</b></td><td>590462.998, 908521.000</td><td>8.2173595, 99.8226543</td><td>92.42</td><td>166.87°</td></tr>
+                <tr class="bg-p2"><td><b>2</b></td><td>590483.998, 908431.000</td><td>8.2165457, 99.8228456</td><td>146.10</td><td>252.06°</td></tr>
+                <tr class="bg-p2"><td><b>3 (ร่วม)</b></td><td>590344.998, 908386.000</td><td>8.2161408, 99.8215837</td><td>73.01</td><td>336.60°</td></tr>
+                <tr class="bg-p2"><td><b>4 (ร่วม)</b></td><td>590315.998, 908453.000</td><td>8.2167468, 99.8213204</td><td>161.40</td><td>56.36°</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <button class="toggle-btn" id="toggleBtn" onclick="toggleSidebar()">◀</button>
+
+    <div id="map"></div>
+
+    <div id="photoModal" class="image-modal" onclick="closePhoto()">
+        <span class="close-modal" onclick="closePhoto()">&times;</span>
+        <img class="modal-content" id="modalImg">
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <script>
+        // 1. ตั้งค่าพื้นฐานแผนที่
+        var map = L.map('map').setView([8.2166, 99.8215], 18);
+
+        // แผนที่ฐาน 1: Google Hybrid
+        var googleHybrid = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+            maxZoom: 20,
+            subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+            attribution: '&copy; Google Hybrid'
+        }).addTo(map);
+
+        // 🛠️ แผนที่ฐาน 2: OpenTopoMap (แก้บั๊ก maxZoom และเพิ่ม maxNativeZoom แล้ว)
+        var topoLayer = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+            maxZoom: 20,          /* ตั้งให้แผนที่ยอมรับการซูมในระดับลึกได้เท่า Google */
+            maxNativeZoom: 17,    /* 💡 หัวใจสำคัญ: บังคับดึงภาพลึกสุดแค่ระดับ 17 มาขยาย เพื่อไม่ให้หน้าจอเทาหายไป */
+            attribution: '&copy; OpenTopoMap'
+        });
+
+        function createKeepIcon(className) {
+            return L.divIcon({
+                html: `<span class="material-symbols-outlined">keep</span>`,
+                className: `custom-icon ${className}`,
+                iconSize: [26, 26],
+                iconAnchor: [13, 13]
+            });
+        }
+
+        var iconP1 = createKeepIcon('icon-p1');
+        var iconP2 = createKeepIcon('icon-p2');
+
+        // 2. จัดกลุ่มเลเยอร์แปลงที่ดิน
+        var polygonLayer1 = L.layerGroup();
+        var polygonLayer2 = L.layerGroup();
+        
+        var markersLayer1 = L.layerGroup();
+        var sharedMarkersLayer2 = L.layerGroup(); 
+        var uniqueMarkersLayer2 = L.layerGroup(); 
+
+        var p1_m1 = [8.2167468, 99.8213204], p1_m2 = [8.2167185, 99.8204880], p1_m3 = [8.2164580, 99.8202688], p1_m4 = [8.2160232, 99.8204735], p1_m5 = [8.2161408, 99.8215837];
+        var p2_m1 = [8.2173595, 99.8226543], p2_m2 = [8.2165457, 99.8228456], p2_m3 = [8.2161408, 99.8215837], p2_m4 = [8.2167468, 99.8213204]; 
+
+        // วาดรูปแปลง 1
+        L.polygon([p1_m1, p1_m2, p1_m3, p1_m4, p1_m5], { color: '#00BFFF', fillColor: '#87CEFA', fillOpacity: 0.35, weight: 3 })
+            .bindPopup(`<div class="popup-content"><h4>🟩 แปลงที่ 1</h4><p><b>เจ้าของ:</b> นายสมพร ชุมมะ</p><p><b>เนื้อที่:</b> 5-1-80 ไร่</p></div>`).addTo(polygonLayer1);
+
+        L.marker(p1_m1, {icon: iconP1}).bindPopup("<b>แปลง 1 - หมุด 1</b> (จุดร่วมแนวเขต)").addTo(markersLayer1);
+        L.marker(p1_m2, {icon: iconP1}).bindPopup("<b>แปลง 1 - หมุด 2</b>").addTo(markersLayer1);
+        L.marker(p1_m3, {icon: iconP1}).bindPopup("<b>แปลง 1 - หมุด 3</b>").addTo(markersLayer1);
+        L.marker(p1_m4, {icon: iconP1}).bindPopup("<b>แปลง 1 - หมุด 4</b>").addTo(markersLayer1);
+        L.marker(p1_m5, {icon: iconP1}).bindPopup("<b>แปลง 1 - หมุด 5</b> (จุดร่วมแนวเขต)").addTo(markersLayer1);
+
+        // วาดรูปแปลง 2
+        L.polygon([p2_m1, p2_m2, p2_m3, p2_m4], { color: '#FF4500', fillColor: '#FFA500', fillOpacity: 0.35, weight: 3 })
+            .bindPopup(`<div class="popup-content"><h4>🟧 แปลงที่ 2</h4><p><b>เจ้าของ:</b> นายสมพร ชุมมะ</p><p><b>เนื้อที่:</b> 7-3-60 ไร่</p></div>`).addTo(polygonLayer2);
+
+        L.marker(p2_m1, {icon: iconP2}).bindPopup("<b>แปลง 2 - หมุด 1</b>").addTo(uniqueMarkersLayer2);
+        L.marker(p2_m2, {icon: iconP2}).bindPopup("<b>แปลง 2 - หมุด 2</b>").addTo(uniqueMarkersLayer2);
+        L.marker(p2_m3, {icon: iconP2}).bindPopup("<b>แปลง 2 - หมุด 3</b> (หมุดร่วมแปลง 1 จุดที่ 5)").addTo(sharedMarkersLayer2);
+        L.marker(p2_m4, {icon: iconP2}).bindPopup("<b>แปลง 2 - หมุด 4</b> (หมุดร่วมแปลง 1 จุดที่ 1)").addTo(sharedMarkersLayer2);
+
+        // 3. ฟังก์ชันระบบสลับหมุดร่วมอัตโนมัติ
+        function updateSmartMarkers() {
+            var hasP1 = map.hasLayer(polygonLayer1);
+            var hasP2 = map.hasLayer(polygonLayer2);
+
+            if (hasP1) { map.addLayer(markersLayer1); } else { map.removeLayer(markersLayer1); }
+            if (hasP2) { map.addLayer(uniqueMarkersLayer2); } else { map.removeLayer(uniqueMarkersLayer2); }
+
+            if (hasP1 && hasP2) {
+                map.removeLayer(sharedMarkersLayer2);
+            } else if (hasP2 && !hasP1) {
+                map.addLayer(sharedMarkersLayer2);
+            } else {
+                map.removeLayer(sharedMarkersLayer2);
+            }
+        }
+
+        // 4. ประกอบระบบควบคุมขวาบน
+        var baseMaps = {
+            "🗺️ แผนที่ดาวเทียม Google Hybrid": googleHybrid,
+            "⛰️ แผนที่ภูมิประเทศ OpenTopoMap": topoLayer
+        };
+
+        var overlayMaps = {
+            "🟩 แปลงที่ 1 (5-1-80 ไร่)": polygonLayer1,
+            "🟧 แปลงที่ 2 (7-3-60 ไร่)": polygonLayer2
+        };
+
+        L.control.layers(baseMaps, overlayMaps, { collapsed: false }).addTo(map);
+
+        map.on('layeradd layerremove', function(e) {
+            if (e.layer === polygonLayer1 || e.layer === polygonLayer2) {
+                updateSmartMarkers();
+            }
+        });
+
+        polygonLayer1.addTo(map);
+        polygonLayer2.addTo(map);
+        updateSmartMarkers();
+
+        // 5. ฟังก์ชันย่อ/ยุบ แถบข้อมูลซ้าย
+        function toggleSidebar() {
+            var sidebar = document.getElementById('sidebar');
+            var btn = document.getElementById('toggleBtn');
+            sidebar.classList.toggle('collapsed');
+            btn.innerHTML = sidebar.classList.contains('collapsed') ? '▶' : '◀';
+            btn.style.left = sidebar.classList.contains('collapsed') ? '0%' : '45%';
+            setTimeout(function(){ map.invalidateSize(); }, 300);
+        }
+
+        // 6. ฟังก์ชันสำหรับระบบคลิกขยายรูปใหญ่เต็มจอ
+        function openPhoto(imgSrc) {
+            var modal = document.getElementById("photoModal");
+            var modalImg = document.getElementById("modalImg");
+            modal.style.display = "flex";
+            modalImg.src = imgSrc;
+        }
+
+        function closePhoto() {
+            document.getElementById("photoModal").style.display = "none";
+        }
+    </script>
+</body>
+</html>
